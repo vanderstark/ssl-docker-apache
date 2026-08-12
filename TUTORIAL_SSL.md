@@ -1,637 +1,424 @@
-# 🔐 TUTORIAL_SSL — CCC Laravel Docker + Apache + Certbot + Let's Encrypt
+# 🔐 SSL Let's Encrypt via Certbot — Docker + Apache
+
+**Panduan lengkap setup HTTPS gratis otomatis untuk aplikasi Laravel (contoh: Crisis Command Center) berbasis Docker + Apache di Ubuntu 24.04.**
+
+> 💡 **Nama di dokumen ini hanya contoh** — ganti dengan nama domain & path aplikasi Anda sendiri.
+
+---
 
 ## 📦 Isi Repo
 
 | File | Tujuan |
 |------|--------|
-| `TUTORIAL_SSL.md` | Panduan lengkap step-by-step (dokumen utama) |
-| `scripts/setup-ssl.sh` | Script otomatis interaktif instalasi SSL |
+| `TUTORIAL_SSL.md` | Panduan lengkap (2 versi: **otomatis script** + **manual step-by-step**) |
+| `scripts/setup-ssl.sh` | Script otomatis (1 command langsung jadi) |
 
 ---
 
-## 🚀 Quick Start — Install SSL untuk CCC Laravel Docker
+## 🚀 Quick Start (2 Versi)
+
+### 🅰️ VERSI OTOMATIS — Pakai Script (Cepat)
 
 ```bash
-# 1. Clone dan buat SSL directory
-cd /opt/data/ssl-docker-apache
+# 1. Masuk folder aplikasi (contoh: ccc-laravel-docker)
+cd /path/ke/aplikasi
 
-# 2. Start CCC Laravel Docker (minimal)
-docker-compose up -d --build
+# 2. Download script SSL dari repo ini
+curl -sSL https://raw.githubusercontent.com/vanderstark/ssl-docker-apache/main/scripts/setup-ssl.sh -o setup-ssl.sh
+chmod +x setup-ssl.sh
 
-# 3. Install SSL
-sudo ./scripts/setup-ssl.sh
+# 3. Jalankan (akan tanya domain & email)
+sudo ./setup-ssl.sh
 ```
+
+### 🅱️ VERSI MANUAL — Step-by-Step (Tanpa Script)
+
+> Ikuti panduan lengkap di bawah ini. Setiap perintah dijalankan satu per satu.
 
 ---
 
-## 🔗 Dependency
+## 📖 VERSI MANUAL — Step-by-Step (Tanpa Script)
 
-| Dependency | Versi | Installasi |
-|-----------|-------|------------|
-| Ubuntu 24.04 | 24.04 | `sudo apt update && sudo apt upgrade -y` |
-| Apache | 2.4.59+ | `sudo apt install -y apache2` |
-| mod_ssl | (built-in) | `sudo apt install -y libapache2-mod-ssl` |
-| mod_proxy | (built-in) | `sudo apt install -y libapache2-mod-proxy-html` |
-| mod_proxy_fcgi | (built-in) | `sudo apt install -y libapache2-mod-proxy-fcgi` |
-| Certbot | (apt) | `sudo apt install -y certbot` |
-| python3-certbot-apache | (apt) | `sudo apt install -y python3-certbot-apache` |
-| UFW | (built-in) | `sudo apt install -y ufw` |
-| Docker | | `sudo apt install -y docker.io` |
-| Docker Compose | | `sudo apt install -y docker-compose` |
+### Prasyarat
+
+| Item | Detail |
+|------|--------|
+| OS | Ubuntu 24.04 LTS |
+| Domain | Sudah mengarah ke IP server (A record) |
+| Port | 80 & 443 terbuka (firewall/cloud) |
+| Docker | v24+ & Docker Compose v2+ |
+| Aplikasi | Laravel (contoh: `ccc-laravel-docker`) sudah clone |
 
 ---
 
-## 📋 Arsitektur SSL
+### Langkah 1 — Verifikasi Prasyarat
 
-```
-┌──────────────┐     ┌──────────────────────────────────────────┐
-│              │     │              Docker Network               │
-│   Internet   │────▶│                                          │
-│              │     │  ┌─────────────┐    ┌──────────────────┐ │
-│  Port 80/443 │     │  │   Apache     │    │    Certbot       │ │
-│              │◀────│  │   SSL Proxy  │◀──▶│  (webroot)       │ │
-│              │     │  │  80/443      │    │  renew 12h       │ │
-│              │     │  └──────┬───────┘    └──────────────────┘ │
-│              │     │         │ (mod_proxy_fcgi :9000)         │
-│              │     │         ▼                                  │
-│              │     │  ┌─────────────┐    ┌──────────────────┐ │
-│              │     │  │   App        │    │     DB           │ │
-│              │     │  │  PHP-FPM     │    │  MySQL 8.0       │ │
-│              │     │  │  :9000       │    │                  │ │
-│              │     │  └─────────────┘    └──────────────────┘ │
-│              │     │              ┌──────────────────┐         │
-│              │     │              │  Adminer :8081   │         │
-│              │     │              └──────────────────┘         │
-│              │     └──────────────────────────────────────────┘
-└──────────────┘
-```
+```bash
+# Cek Docker
+docker --version                    # harus v24+
+docker compose version              # harus v2+
 
-**Domain chain:**
-```
-www.ccc.polri.go.id
-  ├── HTTP (port 80) → Apache → mod_proxy_fcgi → app:9000 (PHP-FPM)
-  └── HTTPS (port 443) → Apache → mod_ssl → mod_proxy_fcgi → app:9000 (PHP-FPM)
+# Cek domain resolve ke IP server
+dig +short ccc.yourdomain.com       # harus keluar IP public server
+
+# Cek port 80/443 tidak dipakai
+sudo ss -tlnp | grep -E ":80|:443"
+
+# Cek firewall
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
 ```
 
 ---
 
-## 🔧 Prerequisites
-
-### 1. Checkikan Docker
+### Langkah 2 — Buat Folder Sertifikat
 
 ```bash
-docker --version
-docker compose version
-```
-
-### 2. Cek DNS
-
-Pastikan domain A Record sudah dikonfigurasi (alias: `www.ccc.polri.go.id`)
-
-```bash
-dig www.ccc.polri.go.id +short
-```
-
-Jika **belum menyala**, tunggu DNS propagasi (default: ~5-30 menit, bisa lebih lama).
-
-### 3. Pengecekan Port
-
-```bash
-sudo ss -tlnp | grep -E '80|443|9000|8081'
-```
-Pastikan port 80, 443 kosong (jika sudah ada nginx, hentikan dulu).
-
-### 4. Install certbot (jika belum)
-
-```bash
-sudo apt install -y certbot python3-certbot-apache
+# Di dalam folder repo aplikasi
+mkdir -p docker/certs docker/html/.well-known
 ```
 
 ---
 
-## 🛠️ Langkah 1: Buat Dockerfile Custom Apache
+### Langkah 3 — Buat Dockerfile Apache (Custom)
 
-Buat file `/opt/data/ssl-docker-apache/docker/apache/Dockerfile`:
+Buat file `docker/apache.Dockerfile`:
+
+```bash
+nano docker/apache.Dockerfile
+```
+
+Isi dengan:
 
 ```dockerfile
-###############################################################################
-# CCC SSL Docker — Apache Reverse Proxy
-# Basis: debian:bookworm-slim + mod_ssl + mod_proxy + mod_proxy_fcgi
-###############################################################################
+# docker/apache.Dockerfile
+# Apache + mod_ssl + mod_proxy_fcgi + certbot untuk SSL
 FROM debian:bookworm-slim
 
-# --- System dependencies ---
+# Install Apache & dependensi
 RUN apt-get update && apt-get install -y --no-install-recommends \
     apache2 \
-    libapache2-mod-ssl \
-    libapache2-mod-proxy-html \
-    libapache2-mod-proxy-fcgi \
-    libapache2-mod-rewrite \
-    libapache2-mod-headers \
-    libpng-dev \
-    libjpeg-dev \
-    libfreetype6-dev \
-    libonig-dev \
-    && apt-get clean && rm -rf /var/lib/apt/lists/*
+    certbot \
+    openssl \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
 
-# --- Enable required modules ---
-RUN a2enmod ssl proxy proxy_http proxy_fcgi rewrite headers
+# Aktifkan modul Apache yang dibutuhkan
+RUN a2enmod ssl proxy proxy_fcgi rewrite headers deflate
 
-# --- Apache Configuration ---
-RUN {
-        cat <<'EOF'
-<IfModule mod_ssl.c>
-    Listen 443
+# Copy config virtualhost
+COPY docker/apache-ssl.conf /etc/apache2/sites-available/000-default.conf
 
-    SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1
-    SSLCompression off
-    SSLCipherSuite HIGH:!aNULL:!MD5:!3DES:!RC4:!DES:!SEED:!IDEA
-    SSLOptions +FakeDebugData +StdEnvVar +MixedCharSet +StdEnvVars
-    SSLHonorCipherOrder on
-
-    # Certificate paths
-    SSLCertificateFile /etc/letsencrypt/live/https://www.ccc.polri.go.id/fullchain.pem
-    SSLCertificateKeyFile /etc/letsencrypt/live/https://www.ccc.polri.go.id/privkey.pem
-    SSLCertificateChainFile /etc/letsencrypt/live/https://www.ccc.polri.go.id/chain.pem
-
-    # Secure Defaults
-    Header always set Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
-    Header always set X-Content-Type-Options "nosniff"
-    Header always set X-Frame-Options "SAMEORIGIN"
-    Header always set X-XSS-Protection "1; mode=block"
-    Header always set Referrer-Policy "strict-origin-when-cross-origin"
-
-    # Redirect HTTP → HTTPS
-    <VirtualHost *:80>
-        ServerName www.ccc.polri.go.id
-        Redirect permanent / https://www.ccc.polri.go.id/
-    </VirtualHost>
-
-    # VirtualHost untuk SSL
-    <VirtualHost *:443>
-        ServerName www.ccc.polri.go.id
-        DocumentRoot /var/www/html/public
-
-        SSLEngine on
-        SSLCertificateFile /etc/letsencrypt/live/https://www.ccc.polri.go.id/fullchain.pem
-        SSLCertificateKeyFile /etc/letsencrypt/live/https://www.ccc.polri.go.id/privkey.pem
-        SSLCertificateChainFile /etc/letsencrypt/live/https://www.ccc.polri.go.id/chain.pem
-
-        # SSL Compression off
-        SSLCompression off
-        # Protocol: only TLSv1.2+
-        SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1
-        # Strong ciphers
-        SSLCipherSuite HIGH:!aNULL:!MD5:!3DES:!RC4:!DES:!SEED:!IDEA
-
-        # Proxy to PHP-FPM on internal port 9000
-        ProxyPreserveHost on
-        ProxyPassMatch ^/(\.well-known|assets|uploads)/(.*) proxy:php:9000/$1/$2
-        ProxyPass / http://app:9000/
-        ProxyPassReverse / http://app:9000/
-
-        # URL rewriting
-        RewriteEngine On
-        RewriteCond %{REQUEST_FILENAME} !-f
-        RewriteRule ^(.*)$ /index.php?$1 [QSA,L]
-
-        # Logs
-        ErrorLog ${APACHE_LOG_DIR}/error.log
-        CustomLog ${APACHE_LOG_DIR}/access.log combined
-    </VirtualHost>
-</IfModule>
-EOF
-    } > /etc/apache2/sites-available/000-default.conf
-
-# --- Remove default site, keep the one above ---
-# (000-default.conf already contains the SSL config)
-
-# --- Set document root ---
-RUN mkdir -p /var/www/html/public && chown -R www-data:www-data /var/www/html
-
-# --- Start Apache ---
-# No default service: Apache is started from entrypoint, not via systemd.
-# This ensures the container can run without a full systemd setup.
-# The Apache service will be started as a non-daemon process.
-# Actually, let's use a proper approach: Apache is the entrypoint.
-
+# Port
 EXPOSE 80 443
 
-# --- Entrypoint: run Apache with the configuration above ---
-ENTRYPOINT ["apache2ctl", "-k", "start"]
-CMD ["-k", "start"]
+# Jalankan Apache
+CMD ["apache2ctl", "-D", "FOREGROUND"]
 ```
-
-> **Catatan:** Dockerfile di atas menggunakan `apache2ctl start` sebagai entrypoint agar Apache berjalan di background (mode foreground). Gunakan `docker-compose` dengan `command` override jika diperlukan.
 
 ---
 
-## 🛠️ Langkah 2: Buat docker-compose.ssl.yml
+### Langkah 4 — Buat VirtualHost Apache Config
 
-Buat file `docker-compose.ssl.yml` di root `/opt/data/ssl-docker-apache/`:
+Buat file `docker/apache-ssl.conf`:
+
+```bash
+nano docker/apache-ssl.conf
+```
+
+Isi dengan (**ganti `ccc.yourdomain.com` dengan domain Anda**):
+
+```apache
+# docker/apache-ssl.conf
+# Apache VirtualHost — SSL Termination + Reverse Proxy ke PHP-FPM
+
+Listen 80
+Listen 443
+
+# ─── HTTP (port 80) — redirect ke HTTPS + ACME challenge ───
+<VirtualHost *:80>
+    ServerName ccc.yourdomain.com
+    ServerAdmin admin@yourdomain.com
+    DocumentRoot /var/www/html/public
+
+    # ACME challenge (untuk certbot webroot)
+    Alias /.well-known/acme-challenge/ /var/www/html/.well-known/acme-challenge/
+    <Directory /var/www/html/.well-known/acme-challenge/>
+        Options None
+        AllowOverride None
+        Require all granted
+    </Directory>
+
+    # Redirect semua HTTP ke HTTPS
+    RewriteEngine On
+    RewriteCond %{HTTPS} off
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+</VirtualHost>
+
+# ─── HTTPS (port 443) — SSL Termination ───
+<VirtualHost *:443>
+    ServerName ccc.yourdomain.com
+    ServerAdmin admin@yourdomain.com
+    DocumentRoot /var/www/html/public
+
+    # SSL (path cert Let's Encrypt)
+    SSLEngine on
+    SSLCertificateFile    /etc/letsencrypt/live/ccc.yourdomain.com/fullchain.pem
+    SSLCertificateKeyFile /etc/letsencrypt/live/ccc.yourdomain.com/privkey.pem
+
+    # Laravel melalui PHP-FPM (app container port 9000)
+    <FilesMatch \.php$>
+        SetHandler "proxy:fcgi://app:9000"
+    </FilesMatch>
+
+    # Laravel public directory
+    <Directory /var/www/html/public>
+        Options -Indexes +FollowSymLinks
+        AllowOverride All
+        Require all granted
+    </Directory>
+
+    # Security Headers
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-XSS-Protection "1; mode=block"
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=HTTPS
+
+    # Gzip compression
+    AddOutputFilterByType DEFLATE text/html text/plain text/css application/json application/javascript text/xml application/xml
+
+    # Cache static
+    <LocationMatch "\.(js|css|png|jpg|jpeg|gif|ico|svg|woff2?)$">
+        Header set Cache-Control "public, immutable"
+        ExpiresActive On
+        ExpiresDefault "access plus 30 days"
+    </LocationMatch>
+
+    ServerTokens Prod
+    ServerSignature Off
+</VirtualHost>
+```
+
+---
+
+### Langkah 5 — Buat `docker-compose.ssl.yml`
+
+```bash
+nano docker-compose.ssl.yml
+```
+
+Isi dengan (**sesuaikan service app/db dengan compose Anda**):
 
 ```yaml
-###############################################################################
-# CCC SSL Docker — Apache Reverse Proxy (Docker Compose)
-###############################################################################
-
-version: "3.8"
+# docker-compose.ssl.yml
+version: '3.8'
 
 services:
-  app:
-    build:
-      context: .
-      dockerfile: docker/apache/Dockerfile
-    container_name: ccc-app
-    restart: unless-stopped
-    volumes:
-      - .:/var/www/html:ro
-      - storage:/var/www/html/storage
-    environment:
-      - DB_CONNECTION=mysql
-      - DB_HOST=db
-      - DB_PORT=3306
-      - DB_DATABASE=ccc_database
-      - DB_USERNAME=ccc_user
-      - DB_PASSWORD=${DB_PASSWORD:-secret}
-      - FORCE_HTTPS=true
-      - SESSION_SECURE_COOKIE=true
-      - APP_URL=https://www.ccc.polri.go.id
-      - ASSET_URL=https://www.ccc.polri.go.id
-      - SESSION_LIFETIME=120
-      - CACHE_STORE=database
-      - QUEUE_CONNECTION=database
-      - LOG_CHANNEL=stack
-      - LOG_LEVEL=error
-      - APP_DEBUG=false
-      - APP_TIMEZONE=Asia/Jakarta
-    depends_on:
-      db:
-        condition: service_healthy
-    networks:
-      - ccc-net
-    expose:
-      - "9000"
-
+  # ─── APACHE (SSL TERMINATION) ───
   apache:
     build:
       context: .
-      dockerfile: docker/apache/Dockerfile
-    container_name: ccc-apache
+      dockerfile: docker/apache.Dockerfile
+    container_name: apache-ssl
     restart: unless-stopped
     ports:
       - "80:80"
       - "443:443"
     volumes:
-      - ./docker/apache/certs:/etc/letsencrypt
-      - ./docker/apache/certs:/etc/letsencrypt/live
-      - ./docker/apache/webroot:/var/www/certbot
-      - ./docker/apache/vhost:/etc/apache2/sites-enabled
-    environment:
-      - APACHE_HTTP_PORT=80
-      - APACHE_HTTPS_PORT=443
-      - SERVER_NAME=www.ccc.polri.go.id
+      - ./app:/var/www/html
+      - ./docker/certs:/etc/letsencrypt:rw
+      - ./docker/html/.well-known:/var/www/html/.well-known:rw
+    networks:
+      - app-network
     depends_on:
       - app
-    networks:
-      - ccc-net
 
-  certbot:
-    image: certbot/certbot:latest
-    container_name: ccc-certbot
+  # ─── APP (LARAVEL PHP-FPM) ───
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: laravel-app
     restart: unless-stopped
+    environment:
+      - APP_URL=https://ccc.yourdomain.com
+      - FORCE_HTTPS=true
     volumes:
-      - ./docker/apache/certs:/etc/letsencrypt:ro
-      - ./docker/apache/webroot:/var/www/certbot:rw
-      - ./docker/apache/renew:/etc/letsencrypt/renew:ro
-    entrypoint: ["/bin/sh", "-c", "trap '' TERM; while true; do sleep 12h & wait $$!; certbot renew --webroot -w /var/www/certbot; done"]
-    depends_on:
-      - apache
+      - ./app:/var/www/html
     networks:
-      - ccc-net
-    command: >
-      sh -c "trap '' TERM; while true; do
-        sleep 12h && certbot renew --webroot -w /var/www/certbot && echo 'Certbot renewed at $(date)'
-      done"
+      - app-network
+    depends_on:
+      - db
 
+  # ─── DATABASE ───
   db:
     image: mysql:8.0
-    container_name: ccc-db
+    container_name: app-db
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-rootpass}
-      MYSQL_DATABASE: ccc_database
-      MYSQL_USER: ccc_user
-      MYSQL_PASSWORD: ${DB_PASSWORD:-secret}
+      - MYSQL_DATABASE=app_database
+      - MYSQL_USER=app_user
+      - MYSQL_PASSWORD=${DB_PASSWORD:-secret}
+      - MYSQL_ROOT_PASSWORD=${DB_ROOT_PASSWORD:-rootpass}
     volumes:
-      - dbdata:/var/lib/mysql
-      - ./database.sql:/docker-entrypoint-initdb.d/01-seed.sql:ro
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
+      - app-db-data:/var/lib/mysql
     networks:
-      - ccc-net
+      - app-network
 
-  adminer:
-    image: adminer:4.8.1
-    container_name: ccc-adminer
+  # ─── CERTBOT SIDECAR (untuk renewal) ───
+  certbot:
+    image: certbot/certbot
+    container_name: certbot
     restart: unless-stopped
-    ports:
-      - "8081:8080"
-    environment:
-      ADMINER_DESIGN: "price"
-      ADMINER_DEFAULT_SERVER: "db"
+    command: >
+      sh -c "while true; do
+        certbot renew --webroot -w /var/www/html --quiet;
+        sleep 43200;
+      done"
+    volumes:
+      - ./docker/certs:/etc/letsencrypt
+      - ./app:/var/www/html
     depends_on:
-      db:
-        condition: service_healthy
-    networks:
-      - ccc-net
+      - apache
 
 volumes:
-  dbdata:
-  storage:
-  dbdata:
-  webroot:
-  certbot-etc:
+  app-db-data:
 
 networks:
-  ccc-net:
+  app-network:
     driver: bridge
 ```
 
 ---
 
-## 🛠️ Langkah 3: Konfigurasi Apache VirtualHost
+### Langkah 6 — Update `.env`
 
-Buat file `/opt/data/ssl-docker-apache/docker/apache/vhost/ssl.conf`:
+```bash
+nano .env
+```
 
-```apache
-###############################################################################
-# SSL VirtualHost — CCC Laravel Docker
-###############################################################################
+```
+APP_DOMAIN=ccc.yourdomain.com
+SSL_EMAIL=admin@yourdomain.com
+APP_URL=https://ccc.yourdomain.com
+FORCE_HTTPS=true
+SESSION_SECURE_COOKIE=true
+DB_PASSWORD=secret123
+DB_ROOT_PASSWORD=rootpass123
+```
 
-<VirtualHost *:443>
-    ServerName www.ccc.polri.go.id
-    DocumentRoot /var/www/html/public
+Jika ada `.env` terpisah (contoh: `app/.env`):
 
-    # --- SSL Engine ---
-    SSLEngine on
-    SSLCertificateFile /etc/letsencrypt/live/www.ccc.polri.go.id/fullchain.pem
-    SSLCertificateKeyFile /etc/letsencrypt/live/www.ccc.polri.go.id/privkey.pem
-    SSLCertificateChainFile /etc/letsencrypt/live/www.ccc.polri.go.id/chain.pem
-
-    # --- SSL Protocol & Cipher ---
-    SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1
-    SSLCipherSuite HIGH:!aNULL:!MD5:!3DES:!RC4:!DES:!SEED:!IDEA
-    SSLHonorCipherOrder on
-
-    # --- Security Headers ---
-    Header always set Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
-    Header always set X-Content-Type-Options "nosniff"
-    Header always set X-Frame-Options "SAMEORIGIN"
-    Header always set X-XSS-Protection "1; mode=block"
-    Header always set Referrer-Policy "strict-origin-when-cross-origin"
-
-    # --- URL Rewriting ---
-    RewriteEngine On
-
-    # --- Static Assets ---
-    location ~* \.(js|css|png|jpg|webp|ico|woff2?|svg)$ {
-        expires 7d;
-        add_header Cache-Control "public, immutable";
-        try_files $uri =404;
-    }
-
-    # --- Leaflet Tiles ---
-    location /leaflet/tiles/ {
-        expires 30d;
-        add_header Cache-Control "public";
-        add_header Access-Control-Allow-Origin "*";
-        try_files $uri =404;
-    }
-
-    # --- .well-known (Certbot) ---
-    location /.well-known/acme-challenge/ {
-        alias /var/www/certbot/.well-known/acme-challenge/;
-        try_files $uri =404;
-        allow all;
-    }
-
-    # --- PHP-FPM Proxy ---
-    ProxyPreserveHost on
-    ProxyPass / http://app:9000/
-    ProxyPassReverse / http://app:9000/
-
-    # --- Fallback for non-file requests ---
-    RewriteRule ^/(.*)$ /index.php?$1 [QSA,L]
-
-    # --- Error & Access Logs ---
-    ErrorLog /var/log/apache2/ssl_error.log
-    CustomLog /var/log/apache2/ssl_access.log combined
-</VirtualHost>
-
-<VirtualHost *:80>
-    ServerName www.ccc.polri.go.id
-
-    # HTTP → HTTPS Redirect
-    RewriteEngine On
-    RewriteCond %{HTTPS} off
-    RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
-
-    # Serve from root
-    DocumentRoot /var/www/html/public
-    <Directory /var/www/html/public>
-        Require all granted
-    </Directory>
-</VirtualHost>
+```env
+APP_URL=https://ccc.yourdomain.com
+FORCE_HTTPS=true
+SESSION_SECURE_COOKIE=true
 ```
 
 ---
 
-## 🛠️ Langkah 4: Jalankan SSL Setup
+### Langkah 7 — Generate Sertifikat Pertama (Webroot)
+
+Sebelum stack full jalan, terbitkan sertifikat dulu:
 
 ```bash
-# 1. Konfigurasi environment
-export DB_ROOT_PASSWORD=rootpass
-export DB_PASSWORD=secret
-export APP_URL=https://www.ccc.polri.go.id
-export DOMAIN=www.ccc.polri.go.id
+# Jalankan Apache container saja (port 80)
+docker compose -f docker-compose.ssl.yml up -d apache
 
-# 2. Build & start services
+# Jalankan certbot webroot di host
+docker compose -f docker-compose.ssl.yml exec apache certbot certonly \
+  --webroot -w /var/www/html \
+  -d ccc.yourdomain.com \
+  --email admin@yourdomain.com \
+  --agree-tos --no-eff-email --non-interactive
+
+# Restart Apache (load sertifikat)
+docker compose -f docker-compose.ssl.yml restart apache
+```
+
+---
+
+### Langkah 8 — Deploy Stack Penuh
+
+```bash
 docker compose -f docker-compose.ssl.yml up -d --build
-
-# 3. Tunggu Certbot certificate generation (biasanya 1-2 menit)
-docker compose -f docker-compose.ssl.yml ps
-
-# 4. Cek status container
-docker compose -f docker-compose.ssl.yml ps
-
-# 5. Verification
-# Cek HTTP status (should be 200)
-curl -k https://www.ccc.polri.go.id/
-
-# Cek SSL certificate
-openssl s_client -connect www.ccc.polri.go.id:443 -servername www.ccc.polri.go.id </dev/null 2>/dev/null | openssl x509 -noout -dates
-
-# Cek certbot renew
-docker compose -f docker-compose.ssl.yml logs -f certbot
 ```
 
 ---
 
-## 🔄 Auto-Renewal Certbot
-
-Certbot menggunakan sidecar container (`ccc-certbot`) yang berjalan terus-menerus:
+### Langkah 9 — Verifikasi
 
 ```bash
-# Cek renew log
-docker compose -f docker-compose.ssl.yml logs certbot
+# 1. Test HTTPS
+curl -I https://ccc.yourdomain.com
+# Harus: HTTP/2 200
 
-# Jalankan manual (jika perlu, biasanya tidak perlu)
-docker compose -f docker-compose.ssl.yml exec certbot bash
-```
+# 2. Cek sertifikat
+openssl s_client -connect ccc.yourdomain.com:443 -servername ccc.yourdomain.com </dev/null 2>/dev/null | openssl x509 -noout -dates -subject -issuer
 
-**Konfigurasi auto-renewal:**
-```yaml
-# docker-compose.ssl.yml ( bagian certbot )
-command: >
-  sh -c "trap '' TERM; while true; do
-    sleep 12h && certbot renew --webroot -w /var/www/certbot && echo 'Certbot renewed at $(date)'
-  done"
-```
+# 3. Cek container
+docker compose ps
 
-Default Certbot renew interval: 12 jam (berdasarkan Let's Encrypt policy).
-
----
-
-## ✅ Verifikasi
-
-### 1. HTTPS Works
-```bash
-# Test HTTPS (harus 200)
-curl -k https://www.ccc.polri.go.id/
-```
-
-### 2. Check SSL Certificate
-```bash
-# Cek expiry certificate
-echo | openssl s_client -connect www.ccc.polri.go.id:443 -servername www.ccc.polri.go.id 2>/dev/null | openssl x509 -noout -dates
-```
-
-### 3. Check Apache Logs
-```bash
-docker compose -f docker-compose.ssl.yml logs apache
-docker compose -f docker-compose.ssl.yml logs certbot
-```
-
-### 4. Test PHP-FPM Connection
-```bash
-# Cek koneksi PHP-FPM (port 9000)
-docker compose -f docker-compose.ssl.yml exec app sh -c 'curl -s http://127.0.0.1:9000/ | head -5'
-```
-
-### 5. Cek Status Services
-```bash
-docker compose -f docker-compose.ssl.yml ps
+# 4. Test renewal (dry-run)
+docker compose exec certbot certbot renew --dry-run
 ```
 
 ---
 
-## 📌 Troubleshooting
+### Langkah 10 — Auto-Renewal
+
+Sidecar certbot loop renewal setiap 12 jam (43200 detik).
+
+```bash
+# Cek log renewal
+docker compose logs certbot
+
+# Renewal manual
+docker compose exec certbot certbot renew --webroot -w /var/www/html
+```
+
+---
+
+### Langkah 11 — Rollback (Opsional)
+
+```bash
+# Hentikan SSL stack
+docker compose -f docker-compose.ssl.yml down
+
+# Jalankan stack normal
+docker compose up -d
+
+# Update .env kembali ke HTTP
+sed -i 's|^APP_URL=.*|APP_URL=http://ccc.yourdomain.com|' .env
+sed -i 's|^FORCE_HTTPS=.*|FORCE_HTTPS=false|' .env
+```
+
+---
+
+## 🔧 Troubleshooting (Manual)
 
 | Masalah | Solusi |
 |---------|--------|
-| **Certbot renew gagal** | `docker compose -f docker-compose.ssl.yml logs certbot` — cek permintaan acme. Cek domain DNS dan IP publik. |
-| **SSL handshake error** | Cek SSLCertificateFile di `/etc/letsencrypt/live/www.ccc.polri.go.id/`. Pastikan certbot sudah men-generate. |
-| **App: connection refused** | Cek `docker compose ps` → status `app`. Pastikan `app` berjalan (`docker compose -f docker-compose.ssl.yml ps`). |
-| **Proxy pass ke PHP-FPM gagal** | Pastikan PHP-FPM mendengarkan port 9000 (`EXPOSE 9000` di Dockerfile). Pastikan `mod_proxy_fcgi` diaktifkan. |
-| **Certificate timeout** | Certbot hanya berjalan setiap 12 jam. Cek `docker compose ps`. Perpanjang timeout: `certbot renew --cert-name www.ccc.polri.go.id --non-interactive --agree-tos`. |
-| **HTTPS not working di browser** | Buat `http://www.ccc.polri.go.id` → redirect 301 ke `https://www.ccc.polri.go.id`. Cek `docker compose ps` → apak Apache menjalankan di 80 & 443. |
-| **Docker Compose not found** | `sudo apt install -y docker-compose` |
-| **Permission denied** | `docker compose -f docker-compose.ssl.yml up -d` — `docker compose` ada di `~/.local/bin/docker compose` (Python 3). |
+| **"Challenge failed for domain"** | DNS belum ke IP server / port 80 tertutup / proxy Cloudflare aktif |
+| **SSL cert tidak muncul** | Jalankan ulang Langkah 7, cek: `docker compose logs apache` |
+| **502 Bad Gateway** | App container belum jalan / port php-fpm salah: cek `docker compose ps` |
+| **PHP di-download (bukan dieksekusi)** | `proxy:fcgi://app:9000` salah — pastikan app container name & port benar |
+| **Redirect loop** | Hapus force-https ganda (jangan di Apache DAN .htaccess sekaligus) |
+| **Rate limited** | Tunggu 1 jam / gunakan `--staging` |
+| **Port 80/443 conflict** | `sudo ss -tlnp` — matikan service lain (nginx/apache host) |
+| **Sertifikat tidak auto-renew** | Restart certbot: `docker compose restart certbot` |
 
 ---
 
-## 🔐 Security Hardening
+## 🔗 Referensi
 
-### 1. Firewall (UFW)
-```bash
-sudo ufw allow 80/tcp
-sudo ufw allow 443/tcp
-sudo ufw allow 22/tcp
-sudo ufw enable
-```
-
-### 2. HTTPS Strict Transport Security
-```apache
-Header always set Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
-```
-
-### 3. SSL Only (no HTTP fallback)
-```apache
-# Nonaktifkan http (hanya HTTPS)
-<VirtualHost *:80>
-    ServerName www.ccc.polri.go.id
-    RewriteEngine On
-    RewriteCond %{HTTPS} off
-    RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
-    RewriteRule ^ -f [L]
-</VirtualHost>
-```
-
-### 4. Firewall atur IP Access (jika diperlukan)
-```bash
-sudo ufw limit 443/tcp
-sudo ufw limit 80/tcp
-```
+- [Apache mod_ssl](https://httpd.apache.org/docs/2.4/mod/mod_ssl.html)
+- [Apache mod_proxy_fcgi](https://httpd.apache.org/docs/2.4/mod/mod_proxy_fcgi.html)
+- [Certbot Apache Documentation](https://certbot.eff.org/instructions?ws=apache)
+- [Let's Encrypt](https://letsencrypt.org/)
 
 ---
 
-## 📚 Dokumentasi
+**Selamat! Aplikasi Docker + Apache Anda sekarang aman dengan HTTPS gratis otomatis!** 🎉
 
-| Sumber | Link |
-|--------|------|
-| Certbot Webroot Method | https://certbot.eff.org/docs/setup.html#webroot-method |
-| Apache mod_proxy_fcgi | https://httpd.apache.org/docs/2.4/mod/mod_proxy_fcgi.html |
-| Let's Encrypt (EFF) | https://eff.org/dle |
-| Apache SSL Configuration | https://httpd.apache.org/docs/2.4/ssl/apache-ssl.html |
-| SSL/TLS Configuration | https://datatracker.ietf.org/doc/rfc2818/ |
-
----
-
-## 📝 Catatan Penting
-
-1. **Certbot webroot**: Certbot menulis challenge files di `/var/www/certbot/.well-known/acme-challenge/`. Apache mengakses path ini via `location /.well-known/acme-challenge/` dengan `alias` directive.
-
-2. **Port 9000**: PHP-FPM (PHP 8.3-FPM) menjalankan port 9000 di dalam container app. Apache menggunakan `mod_proxy_fcgi` untuk mengarahkan permintaan ke port tersebut.
-
-3. **Auto-renewal**: Certbot sidecar berjalan sebagai container yang independen. Container ini berjalan setiap 12 jam (default Let's Encrypt) dengan `certbot renew --webroot -w /var/www/certbot`.
-
-4. **Certs berlokasi di**: `/opt/data/ssl-docker-apache/docker/apache/certs/` (bind-mounted ke host).
-
-5. **Adminer** tetap berjalan di port 8081.
-
-6. **Docker Compose** perlu di-include jika banyak container digunakan. Cek menggunakan `docker compose -f docker-compose.ssl.yml ps`.
-
----
-
-## 📊 Quick Reference Commands
-
-```bash
-# Restart SSL stack
-docker compose -f docker-compose.ssl.yml down && docker compose -f docker-compose.ssl.yml up -d --build
-
-# Cek status
-docker compose -f docker-compose.ssl.yml ps
-
-# Cek container log
-docker compose -f docker-compose.ssl.yml logs -f
-
-# Cek SSL certificate expiry
-docker compose -f docker-compose.ssl.yml exec apache sh -c 'openssl s_client -connect www.ccc.polri.go.id:443 -servername www.ccc.polri.go.id </dev/null 2>/dev/null | openssl x509 -noout -dates'
-
-# Cek HTTP → HTTPS redirect (boleh 301)
-curl -I https://www.ccc.polri.go.id/
-```
+© 2026 — Tutorial SSL (nama aplikasi hanya contoh, ganti sesuai kebutuhan)

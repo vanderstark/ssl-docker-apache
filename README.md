@@ -1,6 +1,8 @@
-# 🔐 CCC SSL Docker Apache
+# 🔐 SSL Let's Encrypt via Certbot — Docker + Apache
 
-**Panduan Lengkap Setup SSL HTTPS Gratis via Let's Encrypt (Certbot) untuk CCC Laravel Docker menggunakan Apache + mod_ssl sebagai Reverse Proxy di Ubuntu 24.04.**
+**Panduan lengkap setup HTTPS gratis (Let's Encrypt) untuk aplikasi Laravel berbasis Docker + Apache di Ubuntu 24.04.**
+
+> 💡 *Nama aplikasi di tutorial bersifat contoh (ccc = Crisis Command Center) — ganti dengan aplikasi Anda sendiri.*
 
 ---
 
@@ -8,140 +10,109 @@
 
 | File | Tujuan |
 |------|--------|
-| `TUTORIAL_SSL.md` | Panduan lengkap step-by-step (dokumen utama) |
-| `scripts/setup-ssl.sh` | Script otomatis interaktif instalasi SSL |
+| `TUTORIAL_SSL.md` | Panduan lengkap 2 versi: **otomatis (script)** + **manual step-by-step** |
+| `scripts/setup-ssl.sh` | Script otomatis — 1 command langsung jadi |
 
 ---
 
-## 🏗️ Arsitektur SSL
+## 🚀 Dua Cara Setup
 
-```
-┌──────────────┐     ┌──────────────────────────────────────────┐
-│              │     │              Docker Network               │
-│   Internet   │────▶│                                          │
-│              │     │  ┌─────────────┐    ┌──────────────────┐ │
-│  Port 80/443 │     │  │   Apache     │    │    Certbot       │ │
-│              │◀────│  │   SSL Proxy  │◀──▶│  (webroot)       │ │
-│              │     │  │  80/443      │    │  renew 12h       │ │
-│              │     │  └──────┬───────┘    └──────────────────┘ │
-│              │     │         │ (mod_proxy_fcgi :9000)           │
-│              │     │         ▼                                  │
-│              │     │  ┌─────────────┐    ┌──────────────────┐ │
-│              │     │  │   App        │    │     DB           │ │
-│              │     │  │  PHP-FPM     │    │  MySQL 8.0       │ │
-│              │     │  │  :9000       │    │                  │ │
-│              │     │  └─────────────┘    └──────────────────┘ │
-│              │     │              ┌──────────────────┐         │
-│              │     │              │  Adminer :8081   │         │
-│              │     │              └──────────────────┘         │
-│              │     └──────────────────────────────────────────┘
-└──────────────┘
-```
+| Metode | Kecepatan | Cocok untuk |
+|--------|-----------|-------------|
+| 🅰️ **Otomatis (Script)** | ⚡ 5 menit | Server produksi, deployment cepat |
+| 🅱️ **Manual (Step-by-Step)** | 🐢 20-30 menit | Belajar konsep, kontrol penuh, troubleshooting |
 
 ---
 
-## 🚀 Quick Install
+## 🅰️ Cara Cepat — Otomatis (Script)
 
 ```bash
-# 1. Pastikan CCC Laravel Docker sudah jalan
-git clone https://github.com/vanderstark/ccc-laravel-docker.git
-cd ccc-laravel-docker
-cp .env.example .env
-docker-compose up -d --build
+# 1. Masuk ke folder aplikasi (contoh: ccc-laravel-docker)
+cd /path/ke/aplikasi-laravel
 
-# 2. Install dependencies & seed database
-docker-compose exec app composer install
-docker-compose exec app php artisan migrate --force
-docker-compose exec app php artisan db:seed --force
+# 2. Download script SSL
+curl -sSL https://raw.githubusercontent.com/vanderstark/ssl-docker-apache/main/scripts/setup-ssl.sh -o setup-ssl.sh
+chmod +x setup-ssl.sh
 
-# 3. Stop nginx (karena Apache akan menggantikannya)
-docker-compose stop nginx
-
-# 4. Jalankan script SSL
-curl -sSL https://raw.githubusercontent.com/vanderstark/ccc-ssl-docker-apache/main/scripts/setup-ssl.sh -o setup-ssl.sh
-sudo chmod +x setup-ssl.sh
+# 3. Jalankan
 sudo ./setup-ssl.sh
 ```
 
-Script interaktif akan menanyakan:
-- Domain name (misal: `ccc.polri.go.id`)
-- Email untuk Let's Encrypt
-- Konfirmasi DNS sudah terresolve
+Script akan otomatis:
+1. ✅ Cek prasyarat (root, DNS, Docker)
+2. ✅ Tanya domain + email
+3. ✅ Update `.env` (APP_URL, FORCE_HTTPS)
+4. ✅ Generate `docker/apache.Dockerfile` + `docker/apache-ssl.conf` + `docker-compose.ssl.yml`
+5. ✅ Terbitkan sertifikat pertama (webroot)
+6. ✅ Deploy stack SSL
+7. ✅ Verifikasi HTTPS
 
 ---
 
-## 📋 Ringkasan Teknis
+## 🅱️ Cara Manual — Step-by-Step
 
-| Komponen | Detail |
-|----------|--------|
-| Web Server (SSL) | Apache 2.4 + mod_ssl + mod_proxy_fcgi |
-| Base Image | `debian:bookworm-slim` + apache2 |
-| SSL Certificate | Let's Encrypt (gratis, 90 hari) |
-| Certbot Method | Webroot (HTTP-01) |
-| Auto-Renewal | Container certbot, sleep loop 12 jam |
-| PHP Backend | PHP 8.3-FPM (app container) |
-| PHP Proxy | `mod_proxy_fcgi` → `app:9000` |
-| Database | MySQL 8.0 |
-| DB Manager | Adminer 4.8.1 (port 8081) |
-
----
-
-## 🔧 Perbandingan Metode SSL
-
-| Fitur | Apache Docker | Nginx Docker | Monolith Nginx | Monolith Apache |
-|-------|:---:|:---:|:---:|:---:|
-| Container | ✅ | ✅ | ❌ | ❌ |
-| SSL Method | webroot | nginx-proxy-companion | certbot plugin | certbot plugin |
-| Auto-Renewal | Docker container | Docker container | systemd timer | systemd timer |
-| Modularity | High | High | Low | Low |
-| Kompleksitas | Medium | Low | Low | Medium |
-| Cocok untuk | Server Docker | Server Docker | Server bare-metal | Server bare-metal |
+> 📖 Buka **`TUTORIAL_SSL.md`** untuk panduan manual lengkap 11 langkah:
+> 1. Verifikasi prasyarat (Docker, DNS, port)
+> 2. Buat folder sertifikat
+> 3. Buat `docker/apache.Dockerfile`
+> 4. Buat `docker/apache-ssl.conf` (VirtualHost SSL)
+> 5. Buat `docker-compose.ssl.yml`
+> 6. Update `.env`
+> 7. Generate sertifikat pertama (webroot)
+> 8. Deploy stack penuh
+> 9. Verifikasi
+> 10. Auto-renewal
+> 11. Rollback (opsional)
 
 ---
 
-## 📁 Struktur Repo
+## 🏗️ Arsitektur
 
 ```
-ssl-docker-apache/
-├── README.md                 # Dokumentasi ini
-├── TUTORIAL_SSL.md           # Panduan lengkap step-by-step
-├── scripts/
-│   └── setup-ssl.sh          # Script instalasi otomatis
-└── docker/
-    └── apache/
-        ├── Dockerfile        # Custom Apache image
-        └── vhost.conf        # VirtualHost template
+Internet → Apache container (:80/:443 SSL termination)
+                ├→ PHP-FPM (app container :9000) via mod_proxy_fcgi
+                └→ certbot sidecar (renewal 12 jam)
 ```
 
 ---
 
-## ⚠️ Persyaratan
+## ✨ Fitur
 
-- Ubuntu 24.04 LTS (server bare-metal atau VPS)
-- Domain pointing ke IP server (A Record DNS)
-- Docker & Docker Compose terinstall
-- Port 80 dan 443 kosong
-- CCC Laravel Docker sudah berjalan (minimal `docker-compose up -d`)
+- ✅ HTTPS gratis otomatis (Let's Encrypt)
+- ✅ Apache mod_ssl + mod_proxy_fcgi
+- ✅ Auto-renewal (certbot sidecar loop)
+- ✅ DNS check + validasi input
+- ✅ Rollback mudah (kembali ke HTTP)
+- ✅ Troubleshooting lengkap
+
+---
+
+## 📁 Struktur
+
+```
+docker/
+├── certs/               # Sertifikat (auto-generated, jangan commit)
+├── html/.well-known/    # ACME challenge folder
+├── apache.Dockerfile    # Custom Apache image (SSL modules)
+└── apache-ssl.conf      # VirtualHost config SSL
+docker-compose.ssl.yml   # Override SSL (dibuat script)
+```
 
 ---
 
 ## 🔗 Repo Terkait
 
-| Repo | Link | Status |
-|------|------|--------|
-| **CCC Laravel Docker** | https://github.com/vanderstark/ccc-laravel-docker | ✅ Public |
-| **CCC Laravel Monolith** | https://github.com/vanderstark/ccc-laravel-monolith | 🔒 Private |
-| **SSL Docker+Nginx** | https://github.com/vanderstark/ccc-ssl-docker-nginx | ✅ Public |
-| **SSL Docker+Apache** | https://github.com/vanderstark/ccc-ssl-docker-apache | ✅ Public |
-| **SSL Monolith+Nginx** | https://github.com/vanderstark/ccc-ssl-monolith-nginx | ✅ Public |
-| **SSL Monolith+Apache** | https://github.com/vanderstark/ccc-ssl-monolith-apache | ✅ Public |
+| Repo | Deskripsi |
+|------|-----------|
+| `ssl-docker-nginx` | Docker + Nginx |
+| `ssl-docker-apache` | 💠 **Ini** — Docker + Apache |
+| `ssl-monolith-nginx` | Monolith (tanpa Docker) + Nginx |
+| `ssl-monolith-apache` | Monolith (tanpa Docker) + Apache |
 
 ---
 
 ## 📜 Lisensi
 
-CC BY 4.0 — bebas pakai untuk keperluan pemerintahan & edukasi.
+CC BY 4.0 — bebas pakai untuk keperluan pemerintahan / edukasi.
 
----
-
-© 2026 CCC SSL Tutorial — Akademi Kepolisian
+© 2026 Tutorial SSL
