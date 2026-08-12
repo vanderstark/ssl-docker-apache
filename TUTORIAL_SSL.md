@@ -1,6 +1,6 @@
 # 🔐 SSL Let's Encrypt via Certbot — Docker + Apache
 
-**Panduan lengkap setup HTTPS gratis otomatis untuk aplikasi Laravel (contoh: Crisis Command Center) berbasis Docker + Apache di Ubuntu 24.04.**
+**Panduan lengkap setup HTTPS gratis otomatis untuk aplikasi Laravel (contoh aplikasi) berbasis Docker + Apache di Ubuntu 24.04.**
 
 > 💡 **Nama di dokumen ini hanya contoh** — ganti dengan nama domain & path aplikasi Anda sendiri.
 
@@ -59,7 +59,7 @@ docker --version                    # harus v24+
 docker compose version              # harus v2+
 
 # Cek domain resolve ke IP server
-dig +short ccc.yourdomain.com       # harus keluar IP public server
+dig +short app.yourdomain.com       # harus keluar IP public server
 
 # Cek port 80/443 tidak dipakai
 sudo ss -tlnp | grep -E ":80|:443"
@@ -126,7 +126,7 @@ Buat file `docker/apache-ssl.conf`:
 nano docker/apache-ssl.conf
 ```
 
-Isi dengan (**ganti `ccc.yourdomain.com` dengan domain Anda**):
+Isi dengan (**ganti `app.yourdomain.com` dengan domain Anda**):
 
 ```apache
 # docker/apache-ssl.conf
@@ -137,7 +137,7 @@ Listen 443
 
 # ─── HTTP (port 80) — redirect ke HTTPS + ACME challenge ───
 <VirtualHost *:80>
-    ServerName ccc.yourdomain.com
+    ServerName app.yourdomain.com
     ServerAdmin admin@yourdomain.com
     DocumentRoot /var/www/html/public
 
@@ -157,14 +157,14 @@ Listen 443
 
 # ─── HTTPS (port 443) — SSL Termination ───
 <VirtualHost *:443>
-    ServerName ccc.yourdomain.com
+    ServerName app.yourdomain.com
     ServerAdmin admin@yourdomain.com
     DocumentRoot /var/www/html/public
 
     # SSL (path cert Let's Encrypt)
     SSLEngine on
-    SSLCertificateFile    /etc/letsencrypt/live/ccc.yourdomain.com/fullchain.pem
-    SSLCertificateKeyFile /etc/letsencrypt/live/ccc.yourdomain.com/privkey.pem
+    SSLCertificateFile    /etc/letsencrypt/live/app.yourdomain.com/fullchain.pem
+    SSLCertificateKeyFile /etc/letsencrypt/live/app.yourdomain.com/privkey.pem
 
     # Laravel melalui PHP-FPM (app container port 9000)
     <FilesMatch \.php$>
@@ -241,7 +241,7 @@ services:
     container_name: laravel-app
     restart: unless-stopped
     environment:
-      - APP_URL=https://ccc.yourdomain.com
+      - APP_URL=https://app.yourdomain.com
       - FORCE_HTTPS=true
     volumes:
       - ./app:/var/www/html
@@ -298,9 +298,9 @@ nano .env
 ```
 
 ```
-APP_DOMAIN=ccc.yourdomain.com
+APP_DOMAIN=app.yourdomain.com
 SSL_EMAIL=admin@yourdomain.com
-APP_URL=https://ccc.yourdomain.com
+APP_URL=https://app.yourdomain.com
 FORCE_HTTPS=true
 SESSION_SECURE_COOKIE=true
 DB_PASSWORD=secret123
@@ -310,7 +310,7 @@ DB_ROOT_PASSWORD=rootpass123
 Jika ada `.env` terpisah (contoh: `app/.env`):
 
 ```env
-APP_URL=https://ccc.yourdomain.com
+APP_URL=https://app.yourdomain.com
 FORCE_HTTPS=true
 SESSION_SECURE_COOKIE=true
 ```
@@ -328,7 +328,7 @@ docker compose -f docker-compose.ssl.yml up -d apache
 # Jalankan certbot webroot di host
 docker compose -f docker-compose.ssl.yml exec apache certbot certonly \
   --webroot -w /var/www/html \
-  -d ccc.yourdomain.com \
+  -d app.yourdomain.com \
   --email admin@yourdomain.com \
   --agree-tos --no-eff-email --non-interactive
 
@@ -350,11 +350,11 @@ docker compose -f docker-compose.ssl.yml up -d --build
 
 ```bash
 # 1. Test HTTPS
-curl -I https://ccc.yourdomain.com
+curl -I https://app.yourdomain.com
 # Harus: HTTP/2 200
 
 # 2. Cek sertifikat
-openssl s_client -connect ccc.yourdomain.com:443 -servername ccc.yourdomain.com </dev/null 2>/dev/null | openssl x509 -noout -dates -subject -issuer
+openssl s_client -connect app.yourdomain.com:443 -servername app.yourdomain.com </dev/null 2>/dev/null | openssl x509 -noout -dates -subject -issuer
 
 # 3. Cek container
 docker compose ps
@@ -389,7 +389,7 @@ docker compose -f docker-compose.ssl.yml down
 docker compose up -d
 
 # Update .env kembali ke HTTP
-sed -i 's|^APP_URL=.*|APP_URL=http://ccc.yourdomain.com|' .env
+sed -i 's|^APP_URL=.*|APP_URL=http://app.yourdomain.com|' .env
 sed -i 's|^FORCE_HTTPS=.*|FORCE_HTTPS=false|' .env
 ```
 

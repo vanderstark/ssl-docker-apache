@@ -2,7 +2,7 @@
 
 **Panduan lengkap setup HTTPS gratis (Let's Encrypt) untuk aplikasi Laravel berbasis Docker + Apache di Ubuntu 24.04.**
 
-> 💡 *Nama aplikasi di tutorial bersifat contoh (ccc = Crisis Command Center) — ganti dengan aplikasi Anda sendiri.*
+> 💡 *Nama aplikasi di tutorial bersifat contoh (contoh aplikasi) — ganti dengan aplikasi Anda sendiri.*
 
 ---
 
@@ -108,6 +108,14 @@ docker-compose.ssl.yml   # Override SSL (dibuat script)
 | `ssl-docker-apache` | 💠 **Ini** — Docker + Apache |
 | `ssl-monolith-nginx` | Monolith (tanpa Docker) + Nginx |
 | `ssl-monolith-apache` | Monolith (tanpa Docker) + Apache |
+
+---
+
+## 🔗 Referensi
+
+- [anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official) — Kumpulan plugin & skill resmi Anthropic (referensi pengembangan skill/plugin)
+- [Let's Encrypt](https://letsencrypt.org/) — Sertifikat HTTPS gratis
+- [Certbot](https://certbot.eff.org/) — Tool otomatis Let's Encrypt
 
 ---
 
